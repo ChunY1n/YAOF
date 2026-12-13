@@ -51,6 +51,17 @@
 - 想退回官方引导：`GRAFT_UBOOT=0 ./scripts/build.sh rockchip armv8 friendlyarm_nanopi-r4s packages.rockchip`
 - 来源、SHA256、补丁清单与实机验证记录见 [`boot/MANIFEST.md`](boot/MANIFEST.md)
 
+### 上游自动同步
+
+`.github/workflows/Upstream-Sync.yml` 每天北京时间 09:37 检查 `QiuSimons/YAOF` 的 `25.12` 分支：
+
+1. 有新提交就**合并**（`git merge`，绝不 `reset`／强推），合并后推送本分支
+2. 只有文档 / CI 改动（`*.md`、`LICENSE`、`.gitignore`、`.github/`）时跳过编译，避免无意义的全平台重建
+3. 需要编译时调用 `OpenWrt-Matrix`，并把**合并后的提交**通过 `ref` 传入——否则复用工作流会用触发事件的旧 SHA，编译出来的还是旧代码
+4. Release 用同一套 `tag` 覆盖发布（`publish: true`，定时事件的 `event_name` 是 `schedule`，不加这个开关不会发布）
+
+**冲突就整体放弃**：`merge --abort` 后任务失败并告警，分支保持原样。这是刻意设计的——2026-10 那次分支被强推覆盖、19 个提交全丢的教训。
+
 ### 构建缓存与清理
 
 - GitHub Actions 缓存官方 ImageBuilder 原始压缩包，以运行环境、Target/Subtarget 和完整 OpenWrt 版本精确匹配；R2S / R2C / R3S / R4S 共用 `rockchip/armv8` 缓存，X86 使用独立缓存。首次下载成功后立即保存，后续固件组装失败也可复用。首次并行构建仍可能各自下载，共用缓存从后续运行开始生效。

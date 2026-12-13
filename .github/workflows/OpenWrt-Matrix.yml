@@ -11,6 +11,16 @@ on:
         required: false
         type: string
         default: "latest"
+      # 由 Upstream-Sync 传入合并后的提交；留空则用当前事件 SHA
+      ref:
+        required: false
+        type: string
+        default: ""
+      # 定时触发时 event_name 是 schedule，默认不发布 Release，需要显式打开
+      publish:
+        required: false
+        type: boolean
+        default: false
 
   workflow_dispatch:
     inputs:
@@ -104,6 +114,8 @@ jobs:
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: Install Host Dependencies
         shell: bash
@@ -152,12 +164,12 @@ jobs:
           retention-days: 7
 
       - name: Publish to GitHub Releases
-        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || inputs.publish
         uses: ncipollo/release-action@v1
         with:
           name: YAOF-OpenWrt-${{ needs.setup.outputs.version }}
           tag: ${{ needs.setup.outputs.version }}
-          commit: ${{ github.sha }}
+          commit: ${{ inputs.ref || github.sha }}
           allowUpdates: true
           replacesArtifacts: true
           token: ${{ secrets.GITHUB_TOKEN }}

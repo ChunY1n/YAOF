@@ -1,0 +1,141 @@
+name: Upstream-Sync
+
+# 定时检查 QiuSimons/YAOF 的 25.12 分支：有新提交就以合并（绝非强推）的方式同步过来，
+# 同步成功后再触发固件编译。合并冲突一律中止且不推送，避免重演"分支被覆盖"。
+on:
+  schedule:
+    # 每天北京时间 09:37（UTC 01:37）。GitHub 定时任务在高峰期可能延迟几分钟到十几分钟。
+    - cron: '37 1 * * *'
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "有更新时编译哪些平台（X86,R2S,R2C,R3S,R4S，留空=全部）"
+        required: false
+        type: string
+        default: ""
+      force:
+        description: "上游没有更新也强制编译一次（用于验证流程）"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync upstream
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      ref: ${{ steps.decide.outputs.ref }}
+      updated: ${{ steps.check.outputs.behind }}
+    steps:
+      - name: Checkout fork branch
+        uses: actions/checkout@v6
+        with:
+          ref: 25.12
+          fetch-depth: 0
+
+      - name: Fetch upstream and compare
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/QiuSimons/YAOF.git 2>/dev/null || true
+          # 前面的 + 不能省：上游会强推历史，不加 + 时 fetch 会因 non-fast-forward 被拒
+          git fetch --no-tags upstream "+refs/heads/25.12:refs/remotes/upstream/25.12"
+
+          behind=$(git rev-list --count "HEAD..refs/remotes/upstream/25.12")
+          echo "HEAD=$(git rev-parse --short HEAD)  上游=$(git rev-parse --short refs/remotes/upstream/25.12)  落后 $behind 个提交"
+          echo "behind=${behind}" >> "$GITHUB_OUTPUT"
+
+          if [ "$behind" -gt 0 ]; then
+            {
+              echo "### 上游有新提交（$behind 个）"
+              echo '```'
+              git log --oneline --no-merges "HEAD..refs/remotes/upstream/25.12" | head -20
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Merge upstream into fork
+        id: merge
+        if: steps.check.outputs.behind != '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          before=$(git rev-parse HEAD)
+          echo "before=${before}" >> "$GITHUB_OUTPUT"
+
+          # 只做合并，绝不 reset；冲突就整体放弃，分支保持原样
+          if ! git merge --no-edit refs/remotes/upstream/25.12; then
+            git merge --abort || true
+            {
+              echo "### 合并冲突，已中止"
+              echo "分支未做任何改动。请本地执行："
+              echo '```'
+              echo "git fetch https://github.com/QiuSimons/YAOF.git 25.12"
+              echo "git merge FETCH_HEAD"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::上游改动与本分支冲突，已放弃合并且未推送"
+            exit 1
+          fi
+
+          git push origin "HEAD:25.12"
+          echo "已合并并推送：$(git rev-parse --short "$before") -> $(git rev-parse --short HEAD)"
+
+      - name: Decide whether to build
+        id: decide
+        shell: bash
+        run: |
+          set -euo pipefail
+          behind='${{ steps.check.outputs.behind }}'
+          force='${{ inputs.force || false }}'
+          before='${{ steps.merge.outputs.before }}'
+          ref=$(git rev-parse HEAD)
+          build=false
+
+          if [ "$behind" != "0" ]; then
+            changed=$(git diff --name-only "$before" HEAD)
+            if [ -z "$changed" ]; then
+              echo "上游提交没有带来文件变化"
+            elif printf '%s\n' "$changed" | grep -qvE '^(LICENSE|\.gitignore|[^/]+\.md|\.github/)'; then
+              build=true
+            else
+              echo "上游只改了文档/CI，跳过编译"
+              echo "只动到：$(echo "$changed" | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ "$force" = "true" ]; then
+            echo "上游无更新，但按 force 强制编译"
+            build=true
+          else
+            echo "上游无更新，跳过"
+          fi
+
+          echo "build=${build}" >> "$GITHUB_OUTPUT"
+          echo "ref=${ref}"     >> "$GITHUB_OUTPUT"
+          echo "**编译**：${build}（ref ${ref:0:7}）" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build firmware
+    needs: sync
+    if: needs.sync.outputs.build == 'true'
+    permissions:
+      contents: write
+      actions: write
+    uses: ./.github/workflows/OpenWrt-Matrix.yml
+    with:
+      targets: ${{ inputs.targets || '' }}
+      version: latest
+      ref: ${{ needs.sync.outputs.ref }}
+      publish: true
