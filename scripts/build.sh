@@ -200,12 +200,30 @@ if [ "$TARGET" = "x86" ]; then
     MATCH_PATTERN="*combined-efi.img.gz"
 fi
 
-find "$IB_BIN_DIR" -type f -name "$MATCH_PATTERN" | while read -r img; do
+# R4S 引导区替换：官方 uboot-rockchip 给 RK3399 只编一套 sdram 参数，R4S 1GB(DDR3) 会在
+# TPL 阶段挂死；这里把带多 DDR 类型支持的引导区写回去。设 GRAFT_UBOOT=0 可关闭。
+UBOOT_BLOB="${ROOT_DIR}/boot/r4s-uboot.bin"
+GRAFT_ENABLED=0
+if [ "$PROFILE" = "friendlyarm_nanopi-r4s" ] && [ "${GRAFT_UBOOT:-1}" = "1" ]; then
+    if [ -f "$UBOOT_BLOB" ]; then
+        command -v python3 >/dev/null 2>&1 || die "python3 is required for the R4S U-Boot graft"
+        GRAFT_ENABLED=1
+    else
+        log "WARNING: ${UBOOT_BLOB} not found, skipping U-Boot graft (R4S 1GB will not boot)"
+    fi
+fi
+
+while read -r img; do
+    if [ "$GRAFT_ENABLED" = "1" ]; then
+        log "Grafting 1G-capable U-Boot into $(basename "$img")"
+        python3 "${SCRIPT_DIR}/graft-uboot.py" --image "$img" --blob "$UBOOT_BLOB" \
+            || die "U-Boot graft failed for $img"
+    fi
     fname=$(basename "$img")
     clean_suffix=$(echo "$fname" | sed -E "s/^openwrt-.*-${TARGET}-${SUBTARGET}-${PROFILE}-//")
     out_name="YAOF-${PLATFORM_LABEL}-${VERSION}-${DATE_STR}-${clean_suffix}"
     cp -f "$img" "${OUTPUT_DIR}/${out_name}"
     log "Saved: ${out_name}"
-done
+done < <(find "$IB_BIN_DIR" -type f -name "$MATCH_PATTERN")
 
 log "Build completed successfully for ${PROFILE}."

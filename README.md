@@ -40,6 +40,17 @@
 | **NanoPi R3S** | `rockchip/armv8` | `friendlyarm_nanopi-r3s` | `YAOF-nanopi-r3s-...` |
 | **NanoPi R4S** | `rockchip/armv8` | `friendlyarm_nanopi-r4s` | `YAOF-nanopi-r4s-...` |
 
+### R4S 1GB 引导修复
+
+官方 `uboot-rockchip` 给 RK3399 只编一套 `rockchip,sdram-params`，NanoPi R4S 1GB 版用的是 DDR3，参数不匹配会在 TPL 阶段挂死、整机无任何输出（4GB 版是 LPDDR4，正常）。
+
+本仓库在组装 R4S 固件后，用 `boot/r4s-uboot.bin` 覆盖 SD 镜像 `0x8000`–`0x916000` 的引导区（idbloader + u-boot.itb），这段带多 DDR 类型支持：TPL 读 GPIO4_D0/D1 + ADC_IN4 解出 PCB 版本，1GB 走 `ddr3-1866`、4GB 走 `lpddr4-100`，两个版本都能启动。只用 U-Boot 2025.10 源码加三个补丁，`bootcmd` 仍是官方的 `bootflow`，不影响其它机型。
+
+- `scripts/graft-uboot.py` 负责替换：流式解压 → 写引导区 → 重新压缩 → **把 282 字节 fwtool 元数据原样拼回**，所以网页 sysupgrade 依然可用
+- 处理是幂等的，重复执行会跳过；`--verify-only` 可单独校验
+- 想退回官方引导：`GRAFT_UBOOT=0 ./scripts/build.sh rockchip armv8 friendlyarm_nanopi-r4s packages.rockchip`
+- 来源、SHA256、补丁清单与实机验证记录见 [`boot/MANIFEST.md`](boot/MANIFEST.md)
+
 ### 构建缓存与清理
 
 - GitHub Actions 缓存官方 ImageBuilder 原始压缩包，以运行环境、Target/Subtarget 和完整 OpenWrt 版本精确匹配；R2S / R2C / R3S / R4S 共用 `rockchip/armv8` 缓存，X86 使用独立缓存。首次下载成功后立即保存，后续固件组装失败也可复用。首次并行构建仍可能各自下载，共用缓存从后续运行开始生效。
