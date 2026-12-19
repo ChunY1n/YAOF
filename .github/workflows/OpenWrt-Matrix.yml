@@ -177,6 +177,8 @@ jobs:
           commit: ${{ inputs.ref || github.sha }}
           allowUpdates: true
           replacesArtifacts: true
+          # 更新已有 Release 时不要碰正文：否则会用空 body 覆盖掉 notes 任务维护的更新日志
+          omitBodyDuringUpdate: true
           token: ${{ secrets.GITHUB_TOKEN }}
           artifacts: artifact/*.img.gz
 
