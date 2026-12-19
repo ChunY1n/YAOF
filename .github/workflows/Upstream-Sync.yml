@@ -35,6 +35,7 @@ jobs:
       build: ${{ steps.decide.outputs.build }}
       ref: ${{ steps.decide.outputs.ref }}
       updated: ${{ steps.check.outputs.behind }}
+      from: ${{ steps.merge.outputs.before }}
     steps:
       - name: Checkout fork branch
         uses: actions/checkout@v6
@@ -139,3 +140,44 @@ jobs:
       version: latest
       ref: ${{ needs.sync.outputs.ref }}
       publish: true
+
+  notes:
+    name: Update release notes
+    needs: [sync, build]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout built commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.sync.outputs.ref }}
+          fetch-depth: 0
+
+      - name: Collect upstream commits merged this time
+        shell: bash
+        env:
+          FROM: ${{ needs.sync.outputs.from }}
+          TO: ${{ needs.sync.outputs.ref }}
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/commits.md"
+          : > "$f"
+          # FROM..TO 正好是这次合并进来的上游提交（fork 自己的提交在 FROM 里，不会混入）
+          if [ -n "$FROM" ] && [ -n "$TO" ] && [ "$FROM" != "$TO" ]; then
+            git log --no-merges --format='- `%h` %s（%as）' --date=short "$FROM..$TO" > "$f"
+          fi
+          echo "本次上游提交 $(wc -l < "$f") 条"
+
+      - name: Update release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/release-notes.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "${{ needs.build.outputs.version }}" \
+            --version "${{ needs.build.outputs.version }}" \
+            --commit "${{ needs.sync.outputs.ref }}" \
+            --commits-file "$RUNNER_TEMP/commits.md"

@@ -21,6 +21,11 @@ on:
         required: false
         type: boolean
         default: false
+    # 供调用方（Upstream-Sync）拿解析后的版本号去更新 Release 说明
+    outputs:
+      version:
+        description: "解析后的 OpenWrt 版本（同时是 Release tag）"
+        value: ${{ jobs.setup.outputs.version }}
 
   workflow_dispatch:
     inputs:
